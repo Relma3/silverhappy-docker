@@ -1,0 +1,18 @@
+# Variables d'environnement — ne jamais committer
+.env
+.env.php
+
+# Dépendances PHP (générées par Composer)
+/vendor/
+
+# Données Docker locales
+db_data/
+storage/
+
+# Fichiers système
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+storage/logs/

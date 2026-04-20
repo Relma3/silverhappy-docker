@@ -1,0 +1,133 @@
+# Silver Happy — Docker Compose DÉVELOPPEMENT
+# Usage : docker compose -f docker-compose.dev.yml up
+#
+# Ce fichier est optimisé pour le développement local :
+#   - Code source monté en volume (rechargement à chaud sans rebuild)
+#   - Ports de debug exposés
+#   - Logs détaillés accessibles
+#   - phpMyAdmin inclus pour inspecter la base
+#   - Dockge inclus pour gérer les stacks visuellement (bonus)
+
+services:
+
+  # ── Service web PHP/Apache ───────────────────────────────────
+  web:
+    build:
+      context: .
+      # On cible le stage "dev" du Dockerfile multi-étapes
+      target: dev
+    container_name: silverhappy_web_dev
+    ports:
+      - "80:80"
+    volumes:
+      # Monte le code source en direct : toute modification est prise
+      # en compte immédiatement sans reconstruire l'image
+      - .:/var/www/html
+      # Volume séparé pour les factures générées
+      - storage_factures:/var/www/html/storage/factures
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - silverhappy_net
+    restart: unless-stopped
+
+  # ── Service Go API ────────────────────────────────────────────
+  go-api:
+    build:
+      context: ./go-api
+      # En dev on utilise le stage "builder" directement pour avoir les outils
+      target: builder
+    container_name: silverhappy_goapi_dev
+    command: go run main.go
+    ports:
+      - "8080:8080"
+    volumes:
+      # Monte les sources Go pour permettre le rechargement
+      - ./go-api:/app
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - silverhappy_net
+    restart: unless-stopped
+
+  # ── Base de données MariaDB ──────────────────────────────────
+  db:
+    image: mariadb:10.11
+    container_name: silverhappy_db_dev
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASS}
+    ports:
+      # Port exposé en dev pour se connecter depuis un client local (TablePlus, DBeaver, etc.)
+      - "3306:3306"
+    volumes:
+      - db_data_dev:/var/lib/mysql
+      # Import automatique du schéma au premier démarrage
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - silverhappy_net
+    restart: unless-stopped
+
+  # ── phpMyAdmin — interface base de données ───────────────────
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: silverhappy_pma_dev
+    ports:
+      - "8081:80"
+    environment:
+      PMA_HOST: db
+      PMA_USER: ${DB_USER}
+      PMA_PASSWORD: ${DB_PASS}
+      # Taille max d'import (utile pour importer le seeder)
+      UPLOAD_LIMIT: 64M
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - silverhappy_net
+    restart: unless-stopped
+
+  # ── Dockge — gestion visuelle des stacks Compose (BONUS) ────
+  # Interface web légère pour visualiser et gérer les conteneurs
+  # Accessible sur http://localhost:5001
+  dockge:
+    image: louislam/dockge:1
+    container_name: silverhappy_dockge
+    ports:
+      - "5001:5001"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - dockge_data:/app/data
+      # Dockge surveille ce dossier pour les stacks Compose
+      - ./:/app/stacks/silverhappy
+    networks:
+      - silverhappy_net
+    restart: unless-stopped
+
+# ── Réseaux ──────────────────────────────────────────────────────
+networks:
+  silverhappy_net:
+    driver: bridge
+
+# ── Volumes persistants ──────────────────────────────────────────
+volumes:
+  db_data_dev:
+    name: silverhappy_db_dev
+  storage_factures:
+    name: silverhappy_storage_factures
+  dockge_data:
+    name: silverhappy_dockge_data
